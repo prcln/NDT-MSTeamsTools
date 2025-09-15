@@ -139,3 +139,6 @@ REMARKS
     For technical information, type: "get-help E:\workspaces\OfficeTools\MSTeamsTools\CreateTeam.ps1 -full".
     For online help, type: "get-help E:\workspaces\OfficeTools\MSTeamsTools\CreateTeam.ps1 -online"   
 ```
+## Lỗi và khắc phục
+
+- [the module could not be load](https://github.com/neittien0110/MSTeamsTools/issues/1)
