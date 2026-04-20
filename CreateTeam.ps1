@@ -312,53 +312,67 @@ if ($MyCoOwner -ne "") {
 }
 
 #------------------------ BỔ SUNG THÀNH VIÊN ---------------------
-if ($UserFile -eq "") {
-    Write-Host 'Nhap danh sach sinh vien trong hop InputBox'
-    $tmp = InputBox("Danh sach thanh vien","Dang ky cac thanh vien vao team. Moi nguoi 1 dong. Vi du: an.nv202022@sis.hust.edu.vn binh.nt29393929@sis.hust.edu.vn")
-    $MyStudents=$tmp.Split([Environment]::NewLine, [StringSplitOptions]::RemoveEmptyEntries)
-}else{
-    Write-Host "Kiem tra danh sach sinh vien trong file $UserFile"
-    $MyStudents = Get-Content -Path $UserFile
-}
-Write-Host  " - Co"$MyStudents.count"thanh vien can dang ky."
-if ($MyStudents.count -eq 0){
-    exit(0);
-}
 
-Write-Host  " - 1."$MyStudents[0]
-Write-Host  " - $($MyStudents.count). "$MyStudents[$($MyStudents.count-1)]
-
-$tmp = Read-Host "Bam [Y] de bat dau them thanh vien:" # Tên Team
-if (($tmp -ne "Y") -And ($tmp -ne "y")) {
-    exit(0);
-}
-
-#Bổ sung sinh viên cho Teams mới (nếu có)
-$teamAdded = 0
-$teamFailed = 0
-for ($i=0; $i -lt $MyStudents.count; $i++) {
-    Write-Host ($i+1)". " $MyStudents[$i] 
-    $ok = Add-TeamUserWithRetry -GroupId $MyTeamGroupID -User $MyStudents[$i] -RetryCount $MaxRetry
-    if ($ok) {
-        $teamAdded++
-    } else {
-        $teamFailed++
-        continue
+# Hỏi người dùng có muốn tiếp tục bổ sung thành viên
+$continueAdding = 'Y'
+while ($continueAdding -eq 'Y') {
+    if ($UserFile -eq "") {
+        Write-Host '=================================================='
+        Write-Host 'Nhap danh sach sinh vien trong hop InputBox'
+        $tmp = InputBox("Danh sach thanh vien","Dang ky cac thanh vien vao team. Moi nguoi 1 dong. Vi du: an.nv202022@sis.hust.edu.vn binh.nt29393929@sis.hust.edu.vn")
+        $MyStudents=$tmp.Split([Environment]::NewLine, [StringSplitOptions]::RemoveEmptyEntries)
+    }else{
+        Write-Host "Kiem tra danh sach sinh vien trong file $UserFile"
+        $MyStudents = Get-Content -Path $UserFile
+    }
+    Write-Host  " - Co"$MyStudents.count"thanh vien can dang ky."
+    if ($MyStudents.count -eq 0){
+        exit(0);
     }
 
-    if ((($i + 1) % $BatchSize) -eq 0 -And ($i + 1) -lt $MyStudents.count) {
-        Write-Host " - Da xu ly $($i+1) user, tam dung $BatchPauseSeconds giay de tranh gioi han API..."
-        Start-Sleep -Seconds $BatchPauseSeconds
+    Write-Host  " - 1."$MyStudents[0]
+    Write-Host  " - $($MyStudents.count). "$MyStudents[$($MyStudents.count-1)]
+
+    $tmp = Read-Host "Bam [Y] de bat dau them thanh vien:" # Tên Team
+    if (($tmp -ne "Y") -And ($tmp -ne "y")) {
+        exit(0);
     }
 
+    #Bổ sung sinh viên cho Teams mới (nếu có)
+    $teamAdded = 0
+    $teamFailed = 0
+    for ($i=0; $i -lt $MyStudents.count; $i++) {
+        Write-Host ($i+1)". " $MyStudents[$i] 
+        $ok = Add-TeamUserWithRetry -GroupId $MyTeamGroupID -User $MyStudents[$i] -RetryCount $MaxRetry
+        if ($ok) {
+            $teamAdded++
+        } else {
+            $teamFailed++
+            continue
+        }
+
+        if ((($i + 1) % $BatchSize) -eq 0 -And ($i + 1) -lt $MyStudents.count) {
+            Write-Host " - Da xu ly $($i+1) user, tam dung $BatchPauseSeconds giay de tranh gioi han API..."
+            Start-Sleep -Seconds $BatchPauseSeconds
+        }
+
+    }
+    Write-Host " - Team done: thanh cong=$teamAdded, that bai=$teamFailed"
+
+    do {
+        $continueAdding = (Read-Host "Ban co muon tiep tuc them thanh vien vao team $TeamName khong? (Y/N)").Trim().ToUpper()
+        if ($continueAdding -ne "Y" -and $continueAdding -ne "N") {
+            Write-Host "Vui long nhap Y hoac N."
+        }
+    } while ($continueAdding -ne "Y" -and $continueAdding -ne "N")
 }
-Write-Host " - Team done: thanh cong=$teamAdded, that bai=$teamFailed"
 
 #------------------------ BỔ SUNG CHANNEL MỚI ---------------------
 
 # Nếu chưa khai báo thi hỏi thăm nhập liệu 
 if ( $ChannelName -eq '' ) {
     Write-Host 'Bo sung cac thanh vien vao channel private'
+    Write-Host '=================================================='
     $ChannelName = Read-Host "Nhap ten Channel moi (Enter luon de bo qua):"
 }
 
