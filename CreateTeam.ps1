@@ -1,6 +1,6 @@
 #-------------------------------------------------
 # Mục tiêu: 
-#    Nếu thiết lập biến  Prompt = $True thì
+#    Nếu thiết lập biến Prompt = $True thì
 #    - Nhập tên team từ bàn phím 
 #    - Nhập tên của người đồng sáng lập. Enter luon nếu bỏ qua
 #      Xong. Hệ thống sẽ tạo Team dạng Class rỗng ko có sinh viên và chưa được Active. Bạn hãy Active trên giao diện bằng cách click chuột phải vào biểu tượng Team đó
@@ -75,7 +75,22 @@ Param(
     ## Tên của channel sẽ add toàn bộ sinh viên theo danh sách vào đó. Không khai báo ($null) tức là bỏ qua, gõ "" tức là sẽ nhập từ bàn phím
     [Parameter(Mandatory=$false)]
     [string]
-    $ChannelName          
+    $ChannelName,
+
+    ## So user xu ly moi dot de tranh bi throttle API (mac dinh 80)
+    [Parameter(Mandatory=$false)]
+    [int]
+    $BatchSize = 80,
+
+    ## So giay nghi giua 2 dot (mac dinh 8 giay)
+    [Parameter(Mandatory=$false)]
+    [int]
+    $BatchPauseSeconds = 8,
+
+    ## So lan thu lai neu gap loi tam thoi/throttle
+    [Parameter(Mandatory=$false)]
+    [int]
+    $MaxRetry = 3
 )
 Write-Host "Xem huong dan CreateTeam.exe -?"
 
@@ -150,6 +165,55 @@ function Test-Administrator
 {  
     $user = [Security.Principal.WindowsIdentity]::GetCurrent();
     return (New-Object Security.Principal.WindowsPrincipal $user).IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator)  
+}
+
+function Add-TeamUserWithRetry {
+    param(
+        [string]$GroupId,
+        [string]$User,
+        [int]$RetryCount
+    )
+
+    for ($attempt = 1; $attempt -le $RetryCount; $attempt++) {
+        try {
+            Add-TeamUser -GroupId $GroupId -Role Member -User $User -ErrorAction Stop
+            return $true
+        }
+        catch {
+            if ($attempt -lt $RetryCount) {
+                Start-Sleep -Seconds (2 * $attempt)
+            } else {
+                Write-Host " - Error: Khong them duoc user $User vao team sau $RetryCount lan thu."
+                return $false
+            }
+        }
+    }
+    return $false
+}
+
+function Add-TeamChannelUserWithRetry {
+    param(
+        [string]$GroupId,
+        [string]$ChannelDisplayName,
+        [string]$User,
+        [int]$RetryCount
+    )
+
+    for ($attempt = 1; $attempt -le $RetryCount; $attempt++) {
+        try {
+            Add-TeamChannelUser -GroupId $GroupId -DisplayName $ChannelDisplayName -User $User -ErrorAction Stop
+            return $true
+        }
+        catch {
+            if ($attempt -lt $RetryCount) {
+                Start-Sleep -Seconds (2 * $attempt)
+            } else {
+                Write-Host " - Error: Khong them duoc user $User vao channel $ChannelDisplayName sau $RetryCount lan thu."
+                return $false
+            }
+        }
+    }
+    return $false
 }
 
 # Kiểm tra gói Package quan trọng đã cài đặt chưa
@@ -249,7 +313,7 @@ if ($MyCoOwner -ne "") {
 
 #------------------------ BỔ SUNG THÀNH VIÊN ---------------------
 if ($UserFile -eq "") {
-    Write-Host 'Nhap danh sach sinh vien trong hop InpuxBox'
+    Write-Host 'Nhap danh sach sinh vien trong hop InputBox'
     $tmp = InputBox("Danh sach thanh vien","Dang ky cac thanh vien vao team. Moi nguoi 1 dong. Vi du: an.nv202022@sis.hust.edu.vn binh.nt29393929@sis.hust.edu.vn")
     $MyStudents=$tmp.Split([Environment]::NewLine, [StringSplitOptions]::RemoveEmptyEntries)
 }else{
@@ -260,6 +324,7 @@ Write-Host  " - Co"$MyStudents.count"thanh vien can dang ky."
 if ($MyStudents.count -eq 0){
     exit(0);
 }
+
 Write-Host  " - 1."$MyStudents[0]
 Write-Host  " - $($MyStudents.count). "$MyStudents[$($MyStudents.count-1)]
 
@@ -269,15 +334,25 @@ if (($tmp -ne "Y") -And ($tmp -ne "y")) {
 }
 
 #Bổ sung sinh viên cho Teams mới (nếu có)
+$teamAdded = 0
+$teamFailed = 0
 for ($i=0; $i -lt $MyStudents.count; $i++) {
     Write-Host ($i+1)". " $MyStudents[$i] 
-    Add-TeamUser -GroupId $MyTeamGroupID -Role Member -User $MyStudents[$i] -ErrorAction SilentlyContinue
-    if ( $? -eq $False ) {
-        Write-Host " - Error: Khong them duoc user $($MyStudents[$i]) do khong ton tai."
+    $ok = Add-TeamUserWithRetry -GroupId $MyTeamGroupID -User $MyStudents[$i] -RetryCount $MaxRetry
+    if ($ok) {
+        $teamAdded++
+    } else {
+        $teamFailed++
         continue
-    }         
+    }
+
+    if ((($i + 1) % $BatchSize) -eq 0 -And ($i + 1) -lt $MyStudents.count) {
+        Write-Host " - Da xu ly $($i+1) user, tam dung $BatchPauseSeconds giay de tranh gioi han API..."
+        Start-Sleep -Seconds $BatchPauseSeconds
+    }
 
 }
+Write-Host " - Team done: thanh cong=$teamAdded, that bai=$teamFailed"
 
 #------------------------ BỔ SUNG CHANNEL MỚI ---------------------
 
@@ -306,17 +381,29 @@ if ( $ChannelName -ne '' ) {
     }
 
     #Bổ sung sinh viên cho Channel mới (nếu có)
+    $channelAdded = 0
+    $channelFailed = 0
     for ($i=0; $i -lt $MyStudents.count; $i++) {
         Write-Host ($i+1)". " $MyStudents[$i] 
-        Add-TeamChannelUser -GroupId $MyTeamGroupID -DisplayName $MyChannel.DisplayName -User $MyStudents[$i] -ErrorAction SilentlyContinue
-        if ( $? -eq $False ) {
-            Write-Host " - Error: Khong them duoc user $($MyStudents[$i]) vao channel $($MyChannel.DisplayName)."
+        $ok = Add-TeamChannelUserWithRetry -GroupId $MyTeamGroupID -ChannelDisplayName $MyChannel.DisplayName -User $MyStudents[$i] -RetryCount $MaxRetry
+        if ($ok) {
+            $channelAdded++
+        } else {
+            $channelFailed++
             continue
-        }     
+        }
+
+        if ((($i + 1) % $BatchSize) -eq 0 -And ($i + 1) -lt $MyStudents.count) {
+            Write-Host " - Channel: da xu ly $($i+1) user, tam dung $BatchPauseSeconds giay..."
+            Start-Sleep -Seconds $BatchPauseSeconds
+        }
     }
+    Write-Host " - Channel done: thanh cong=$channelAdded, that bai=$channelFailed"
     
     # Bổ sung thêm đồng sáng lập vào Channel mới
-    Add-TeamChannelUser -GroupId $MyTeamGroupID -DisplayName $MyChannel.DisplayName -User $MyCoOwner -ErrorAction SilentlyContinue
+    if ($MyCoOwner -ne "") {
+        Add-TeamChannelUser -GroupId $MyTeamGroupID -DisplayName $MyChannel.DisplayName -User $MyCoOwner -ErrorAction SilentlyContinue
+    }
 }
 
 
