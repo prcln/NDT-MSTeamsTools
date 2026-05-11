@@ -148,6 +148,7 @@ function InputBox($formTitle, $textTitle){
     $objTextBox = New-Object System.Windows.Forms.TextBox
     $objTextBox.Location = New-Object System.Drawing.Size(10,60)
     $objTextBox.Multiline = $True
+    $objTextBox.maxlength = 1000000
     $objTextBox.Size = New-Object System.Drawing.Size(460,270)
     $objForm.Controls.Add($objTextBox)
 
