@@ -77,15 +77,15 @@ Param(
     [string]
     $ChannelName,
 
-    ## So user xu ly moi dot de tranh bi throttle API (mac dinh 80)
+    ## So user xu ly moi dot de tranh bi throttle API (mac dinh 180)
     [Parameter(Mandatory=$false)]
     [int]
-    $BatchSize = 80,
+    $BatchSize = 180,
 
-    ## So giay nghi giua 2 dot (mac dinh 8 giay)
+    ## So giay nghi giua 2 dot (mac dinh 6 giay)
     [Parameter(Mandatory=$false)]
     [int]
-    $BatchPauseSeconds = 8,
+    $BatchPauseSeconds = 6,
 
     ## So lan thu lai neu gap loi tam thoi/throttle
     [Parameter(Mandatory=$false)]
@@ -118,7 +118,7 @@ function InputBox($formTitle, $textTitle){
 
     $objForm = New-Object System.Windows.Forms.Form
     $objForm.Text = $formTitle
-    $objForm.Size = New-Object System.Drawing.Size(500,410)
+    $objForm.Size = New-Object System.Drawing.Size(900,700)
     $objForm.StartPosition = "CenterScreen"
 
     $objForm.KeyPreview = $True
@@ -126,14 +126,14 @@ function InputBox($formTitle, $textTitle){
     $objForm.Add_KeyDown({if ($_.KeyCode -eq "Escape") {$objForm.Close()}})
 
     $OKButton = New-Object System.Windows.Forms.Button
-    $OKButton.Location = New-Object System.Drawing.Size(75,340)
+    $OKButton.Location = New-Object System.Drawing.Size(220,610)
     $OKButton.Size = New-Object System.Drawing.Size(75,23)
     $OKButton.Text = "OK"
     $OKButton.Add_Click({$Script:userInput=$objTextBox.Text;$objForm.Close()})
     $objForm.Controls.Add($OKButton)
 
     $CANCELButton = New-Object System.Windows.Forms.Button
-    $CANCELButton.Location = New-Object System.Drawing.Size(250,340)
+    $CANCELButton.Location = New-Object System.Drawing.Size(500,610)
     $CANCELButton.Size = New-Object System.Drawing.Size(75,23)
     $CANCELButton.Text = "CANCEL"
     $CANCELButton.Add_Click({$objForm.Close()})
@@ -141,14 +141,17 @@ function InputBox($formTitle, $textTitle){
 
     $objLabel = New-Object System.Windows.Forms.Label
     $objLabel.Location = New-Object System.Drawing.Size(10,10)
-    $objLabel.Size = New-Object System.Drawing.Size(320,40)
+    $objLabel.Size = New-Object System.Drawing.Size(840,40)
     $objLabel.Text = $textTitle
     $objForm.Controls.Add($objLabel)
 
     $objTextBox = New-Object System.Windows.Forms.TextBox
     $objTextBox.Location = New-Object System.Drawing.Size(10,60)
     $objTextBox.Multiline = $True
-    $objTextBox.Size = New-Object System.Drawing.Size(460,270)
+    $objTextBox.ScrollBars = 'Vertical'
+    $objTextBox.WordWrap = $False
+    $objTextBox.MaxLength = 1000000
+    $objTextBox.Size = New-Object System.Drawing.Size(860,530)
     $objForm.Controls.Add($objTextBox)
 
     $objForm.Topmost = $True
@@ -167,28 +170,61 @@ function Test-Administrator
     return (New-Object Security.Principal.WindowsPrincipal $user).IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator)  
 }
 
+function Test-TeamUserExists {
+    param(
+        [object[]]$KnownUsers,
+        [string]$User
+    )
+
+    if (-not $KnownUsers) {
+        return $false
+    }
+
+    return @($KnownUsers | Where-Object { $_.UPN -ieq $User -or $_.UserId -ieq $User -or $_.Name -ieq $User }).Count -gt 0
+}
+
+function Test-TeamChannelUserExists {
+    param(
+        [object[]]$KnownUsers,
+        [string]$ChannelDisplayName,
+        [string]$User
+    )
+
+    if (-not $KnownUsers) {
+        return $false
+    }
+
+    return @($KnownUsers | Where-Object { $_.UPN -ieq $User -or $_.UserId -ieq $User -or $_.Name -ieq $User }).Count -gt 0
+}
+
 function Add-TeamUserWithRetry {
     param(
         [string]$GroupId,
         [string]$User,
+        [object[]]$KnownUsers,
         [int]$RetryCount
     )
+
+    if (Test-TeamUserExists -KnownUsers $KnownUsers -User $User) {
+        Write-Host " - Skip: user $User da co trong team."
+        return 'Exists'
+    }
 
     for ($attempt = 1; $attempt -le $RetryCount; $attempt++) {
         try {
             Add-TeamUser -GroupId $GroupId -Role Member -User $User -ErrorAction Stop
-            return $true
+            return 'Added'
         }
         catch {
             if ($attempt -lt $RetryCount) {
                 Start-Sleep -Seconds (2 * $attempt)
             } else {
                 Write-Host " - Error: Khong them duoc user $User vao team sau $RetryCount lan thu."
-                return $false
+                return 'Failed'
             }
         }
     }
-    return $false
+    return 'Failed'
 }
 
 function Add-TeamChannelUserWithRetry {
@@ -196,24 +232,30 @@ function Add-TeamChannelUserWithRetry {
         [string]$GroupId,
         [string]$ChannelDisplayName,
         [string]$User,
+        [object[]]$KnownUsers,
         [int]$RetryCount
     )
+
+    if (Test-TeamChannelUserExists -KnownUsers $KnownUsers -ChannelDisplayName $ChannelDisplayName -User $User) {
+        Write-Host " - Skip: user $User da co trong channel $ChannelDisplayName."
+        return 'Exists'
+    }
 
     for ($attempt = 1; $attempt -le $RetryCount; $attempt++) {
         try {
             Add-TeamChannelUser -GroupId $GroupId -DisplayName $ChannelDisplayName -User $User -ErrorAction Stop
-            return $true
+            return 'Added'
         }
         catch {
             if ($attempt -lt $RetryCount) {
                 Start-Sleep -Seconds (2 * $attempt)
             } else {
                 Write-Host " - Error: Khong them duoc user $User vao channel $ChannelDisplayName sau $RetryCount lan thu."
-                return $false
+                return 'Failed'
             }
         }
     }
-    return $false
+    return 'Failed'
 }
 
 # Kiểm tra gói Package quan trọng đã cài đặt chưa
@@ -338,14 +380,26 @@ while ($continueAdding -eq 'Y') {
         exit(0);
     }
 
+    try {
+        $TeamMembersCache = @(Get-TeamUser -GroupId $MyTeamGroupID -ErrorAction Stop)
+    }
+    catch {
+        Write-Host " - Warning: Khong tai duoc danh sach thanh vien hien co cua team. Se tiep tuc ma khong kiem tra trung lap truoc."
+        $TeamMembersCache = @()
+    }
+
     #Bổ sung sinh viên cho Teams mới (nếu có)
     $teamAdded = 0
+    $teamExists = 0
     $teamFailed = 0
     for ($i=0; $i -lt $MyStudents.count; $i++) {
         Write-Host ($i+1)". " $MyStudents[$i] 
-        $ok = Add-TeamUserWithRetry -GroupId $MyTeamGroupID -User $MyStudents[$i] -RetryCount $MaxRetry
-        if ($ok) {
+        $result = Add-TeamUserWithRetry -GroupId $MyTeamGroupID -User $MyStudents[$i] -KnownUsers $TeamMembersCache -RetryCount $MaxRetry
+        if ($result -eq 'Added') {
             $teamAdded++
+            $TeamMembersCache += [pscustomobject]@{ UPN = $MyStudents[$i]; UserId = $MyStudents[$i]; Name = $MyStudents[$i] }
+        } elseif ($result -eq 'Exists') {
+            $teamExists++
         } else {
             $teamFailed++
             continue
@@ -357,7 +411,7 @@ while ($continueAdding -eq 'Y') {
         }
 
     }
-    Write-Host " - Team done: thanh cong=$teamAdded, that bai=$teamFailed"
+    Write-Host " - Team done: thanh cong=$teamAdded, da co=$teamExists, that bai=$teamFailed"
 
     do {
         $continueAdding = (Read-Host "Ban co muon tiep tuc them thanh vien vao team $TeamName khong? (Y/N)").Trim().ToUpper()
@@ -394,14 +448,26 @@ if ( $ChannelName -ne '' ) {
         $MyChannel = New-TeamChannel -GroupId $MyTeamGroupID -MembershipType Private -DisplayName $ChannelName -Description "Auto gen, $(Get-Date)"
     }
 
+    try {
+        $ChannelMembersCache = @(Get-TeamChannelUser -GroupId $MyTeamGroupID -DisplayName $MyChannel.DisplayName -ErrorAction Stop)
+    }
+    catch {
+        Write-Host " - Warning: Khong tai duoc danh sach thanh vien hien co cua channel. Se tiep tuc ma khong kiem tra trung lap truoc."
+        $ChannelMembersCache = @()
+    }
+
     #Bổ sung sinh viên cho Channel mới (nếu có)
     $channelAdded = 0
+    $channelExists = 0
     $channelFailed = 0
     for ($i=0; $i -lt $MyStudents.count; $i++) {
         Write-Host ($i+1)". " $MyStudents[$i] 
-        $ok = Add-TeamChannelUserWithRetry -GroupId $MyTeamGroupID -ChannelDisplayName $MyChannel.DisplayName -User $MyStudents[$i] -RetryCount $MaxRetry
-        if ($ok) {
+        $result = Add-TeamChannelUserWithRetry -GroupId $MyTeamGroupID -ChannelDisplayName $MyChannel.DisplayName -User $MyStudents[$i] -KnownUsers $ChannelMembersCache -RetryCount $MaxRetry
+        if ($result -eq 'Added') {
             $channelAdded++
+            $ChannelMembersCache += [pscustomobject]@{ UPN = $MyStudents[$i]; UserId = $MyStudents[$i]; Name = $MyStudents[$i] }
+        } elseif ($result -eq 'Exists') {
+            $channelExists++
         } else {
             $channelFailed++
             continue
@@ -412,7 +478,7 @@ if ( $ChannelName -ne '' ) {
             Start-Sleep -Seconds $BatchPauseSeconds
         }
     }
-    Write-Host " - Channel done: thanh cong=$channelAdded, that bai=$channelFailed"
+    Write-Host " - Channel done: thanh cong=$channelAdded, da co=$channelExists, that bai=$channelFailed"
     
     # Bổ sung thêm đồng sáng lập vào Channel mới
     if ($MyCoOwner -ne "") {
